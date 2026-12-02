@@ -36,6 +36,7 @@ const TABLES = {
   expenses: 'id',
   salary_advances: 'id',
   barber_payments: 'id',
+  cash_deposits: 'id',
   fixed_expenses: 'id',
   reconciliations: 'id',
   month_closings: 'month',

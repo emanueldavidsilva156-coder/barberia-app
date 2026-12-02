@@ -128,6 +128,8 @@ Corre todas las noches a las 3 AM. Cada día queda como una versión en el histo
 
 ## Uso diario y de fin de mes
 
+- **Cambio para el vuelto:** en **Caja diaria > Ventas**, la administración carga el efectivo que deja en la caja en **Ingreso de efectivo (cambio)**. Lo ve todo el equipo, suma al efectivo de la caja y no cuenta como venta.
+- **Retiro de efectivo de un socio** (por ejemplo Ema): en **Egresos**, tipo **Retiro de efectivo (socio)**. Sale de la caja y se descuenta de la parte de ese socio, no de la sociedad. Los barberos retiran como **Adelanto de sueldo**.
 - **Gastos fijos del mes** (alquiler, luz, internet…): en **Resumen > Sociedad**. El botón **Copiar del mes anterior** los repite con los mismos montos; después ajustá los que cambien.
 - **Pagar a Lionel el sábado:** en **Resumen**, en la tarjeta de Lionel, la semana muestra el saldo → **Registrar pago** (efectivo o banco). Queda "✅ Pagado".
 - **Pagar a Diego a fin de mes:** en su tarjeta, **Registrar pago** sobre el saldo total (barbero + socio).

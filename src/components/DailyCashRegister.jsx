@@ -5,7 +5,7 @@ import { daySummary, byBarber, money } from '../services/finance.js';
 import { formatTime, isBirthdayOn, monthOf, todayISO } from '../services/dates.js';
 import {
   UserPlus, DollarSign, CreditCard, Wallet, Calendar, PlusCircle,
-  Ban, Scissors, ArrowDownCircle, CheckCircle2, Gift, Edit2, Cake, Search, MessageSquare, Sparkles, Lock
+  Ban, Scissors, ArrowDownCircle, ArrowUpCircle, CheckCircle2, Gift, Edit2, Cake, Search, MessageSquare, Sparkles, Lock
 } from 'lucide-react';
 
 const EXPENSE_CATEGORIES = {
@@ -13,6 +13,7 @@ const EXPENSE_CATEGORIES = {
   agua: '🚰 Bidón de agua / bebidas',
   limpieza: '🧹 Limpieza',
   varios: '📦 Gastos varios',
+  retiro: '🏧 Retiro de efectivo (socio)',
   adelanto: '💸 Adelanto de sueldo'
 };
 
@@ -71,6 +72,16 @@ export default function DailyCashRegister() {
   const [expensePaymentMethod, setExpensePaymentMethod] = useState('efectivo');
   const [expenseChargedTo, setExpenseChargedTo] = useState('');
   const [advanceBarberId, setAdvanceBarberId] = useState(profile.barber_id || '');
+
+  // Ingreso de efectivo (cambio para el vuelto)
+  const [depositAmount, setDepositAmount] = useState('');
+  const [depositNote, setDepositNote] = useState('');
+
+  // Los retiros de efectivo son de los socios; los barberos usan adelanto de sueldo.
+  const myPartnerId = partners.find(partner => partner.id === profile.barber_id)?.id;
+  const canWithdraw = isAdmin || Boolean(myPartnerId);
+  const withdrawerId = expenseChargedTo || myPartnerId || partners[0]?.id || '';
+  const expenseCategories = Object.entries(EXPENSE_CATEGORIES).filter(([value]) => value !== 'retiro' || canWithdraw);
 
   // Corrección
   const [editing, setEditing] = useState(null); // { kind: 'sale' | 'expense' | 'advance', row }
@@ -165,15 +176,16 @@ export default function DailyCashRegister() {
           note: expenseDesc.trim()
         });
       }
+      const isWithdrawal = expenseCategory === 'retiro';
       let description = expenseDesc.trim();
-      if (!description) description = expenseCategory === 'agua' ? 'Bidón de agua' : 'Gasto varios';
+      if (!description) description = isWithdrawal ? 'Retiro de efectivo' : expenseCategory === 'agua' ? 'Bidón de agua' : 'Gasto varios';
       return store.addExpense({
         movement_date: selectedDate,
         category: expenseCategory,
         description,
         amount: Number(expenseAmount),
         payment_method: expensePaymentMethod,
-        charged_to_barber_id: expenseChargedTo || null
+        charged_to_barber_id: (isWithdrawal ? withdrawerId : expenseChargedTo) || null
       });
     });
     if (!saved) return;
@@ -182,10 +194,23 @@ export default function DailyCashRegister() {
     setExpenseChargedTo('');
   };
 
+  const handleAddDeposit = async (event) => {
+    event.preventDefault();
+    if (!depositAmount || Number(depositAmount) <= 0) return;
+    const saved = await runSave(() => store.addDeposit({
+      movement_date: selectedDate,
+      amount: Number(depositAmount),
+      note: depositNote.trim() || 'Cambio para vuelto'
+    }));
+    if (!saved) return;
+    setDepositAmount('');
+    setDepositNote('');
+  };
+
   const handleVoid = async (kind, row) => {
     const reason = window.prompt('Motivo de la anulación (queda registrado):');
     if (!reason || !reason.trim()) return;
-    const action = { sale: store.voidSale, expense: store.voidExpense, advance: store.voidAdvance }[kind];
+    const action = { sale: store.voidSale, expense: store.voidExpense, advance: store.voidAdvance, deposit: store.voidDeposit }[kind];
     await runSave(() => action(row.id, reason.trim()));
   };
 
@@ -206,6 +231,7 @@ export default function DailyCashRegister() {
     ...day.advances.map(row => ({ kind: 'advance', row }))
   ].sort((first, second) => second.row.created_at.localeCompare(first.row.created_at));
   const sortedSales = day.sales.slice().sort((first, second) => second.created_at.localeCompare(first.created_at));
+  const sortedDeposits = day.deposits.slice().sort((first, second) => second.created_at.localeCompare(first.created_at));
 
   return (
     <div className="animate-fade-in" style={{ maxWidth: '1200px', margin: '0 auto', padding: '20px' }}>
@@ -280,7 +306,10 @@ export default function DailyCashRegister() {
           <div>
             <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 600, textTransform: 'uppercase' }}>Efectivo Cobrado</span>
             <h3 style={{ fontSize: '1.6rem', color: '#34d399', marginTop: '4px' }}>{money(summary.cashIn)}</h3>
-            <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Neto en caja hoy: {money(summary.cashNet)}</span>
+            <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+              Neto en caja hoy: {money(summary.cashNet)}
+              {summary.depositsTotal > 0 && <> | Cambio ingresado: {money(summary.depositsTotal)}</>}
+            </span>
           </div>
           <div className="stat-icon" style={{ background: 'rgba(16, 185, 129, 0.15)', color: '#34d399' }}>
             <Wallet size={24} />
@@ -303,7 +332,9 @@ export default function DailyCashRegister() {
             <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 600, textTransform: 'uppercase' }}>Egresos del Día</span>
             <h3 style={{ fontSize: '1.6rem', color: '#fb7185', marginTop: '4px' }}>{money(summary.outTotal)}</h3>
             <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-              Gastos: {money(summary.expensesTotal)} | Adelantos: {money(summary.advancesTotal)}
+              Gastos: {money(summary.expensesTotal)}
+              {summary.withdrawalsTotal > 0 && <> | Retiros: {money(summary.withdrawalsTotal)}</>}
+              {' '}| Adelantos: {money(summary.advancesTotal)}
             </span>
           </div>
           <div className="stat-icon" style={{ background: 'rgba(244, 63, 94, 0.15)', color: '#fb7185' }}>
@@ -552,6 +583,71 @@ export default function DailyCashRegister() {
                 </div>
               )}
             </div>
+
+            {((isAdmin && canLoad) || sortedDeposits.length > 0) && (
+              <div className="glass-panel" style={{ padding: '24px', borderTop: '4px solid #34d399' }}>
+                <h3 style={{ fontSize: '1.15rem', marginBottom: '6px', color: '#34d399', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                  <span style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <ArrowUpCircle size={20} />
+                    Ingreso de efectivo (cambio)
+                  </span>
+                  <span className="badge badge-contado">{money(summary.depositsTotal)}</span>
+                </h3>
+                <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '16px' }}>
+                  Plata que se deja en la caja para dar vuelto. Suma al efectivo de la caja, no a las ventas.
+                </p>
+
+                {isAdmin && canLoad && (
+                  <form onSubmit={handleAddDeposit} style={{ marginBottom: '16px' }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+                      <div className="form-group">
+                        <label className="form-label">Monto ($)</label>
+                        <input type="number" min="1" step="any" placeholder="ej. 20000" value={depositAmount} onChange={(event) => setDepositAmount(event.target.value)} className="form-input" style={{ fontSize: '1.1rem', fontWeight: 700, color: '#34d399' }} required />
+                      </div>
+                      <div className="form-group">
+                        <label className="form-label">Detalle</label>
+                        <input type="text" placeholder="Cambio para vuelto" value={depositNote} onChange={(event) => setDepositNote(event.target.value)} className="form-input" />
+                      </div>
+                    </div>
+                    <button type="submit" disabled={isSaving} className="btn btn-primary" style={{ width: '100%' }}>
+                      <PlusCircle size={18} />
+                      {isSaving ? 'Guardando…' : 'Guardar ingreso de efectivo'}
+                    </button>
+                  </form>
+                )}
+
+                {sortedDeposits.length === 0 ? (
+                  <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', textAlign: 'center' }}>No se ingresó cambio en esta fecha.</p>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                    {sortedDeposits.map(deposit => {
+                      const voidedStyle = deposit.voided ? { opacity: 0.5, textDecoration: 'line-through' } : {};
+                      return (
+                        <div key={deposit.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', padding: '10px 12px', border: '1px solid var(--border-color)', borderRadius: 'var(--radius-sm)' }}>
+                          <div>
+                            <div style={{ fontWeight: 600, ...voidedStyle }}>{deposit.note || 'Cambio para vuelto'}</div>
+                            <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: '3px' }}>{loadedBy(deposit)}</div>
+                            {deposit.voided && (
+                              <div style={{ fontSize: '0.72rem', color: '#fb7185', marginTop: '3px' }}>
+                                Anulado por {store.userName(deposit.voided_by)}: “{deposit.void_reason}”
+                              </div>
+                            )}
+                          </div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                            <strong style={{ color: '#34d399', ...voidedStyle }}>+{money(deposit.amount)}</strong>
+                            {isAdmin && !deposit.voided && !isClosed && (
+                              <button onClick={() => handleVoid('deposit', deposit)} className="btn btn-danger btn-sm" style={{ padding: '6px' }} title="Anular">
+                                <Ban size={14} />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
 
@@ -569,7 +665,7 @@ export default function DailyCashRegister() {
                   <div className="form-group">
                     <label className="form-label">Tipo de Egreso</label>
                     <select value={expenseCategory} onChange={(event) => setExpenseCategory(event.target.value)} className="form-select">
-                      {Object.entries(EXPENSE_CATEGORIES).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                      {expenseCategories.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                     </select>
                   </div>
 
@@ -587,6 +683,14 @@ export default function DailyCashRegister() {
                       </select>
                       {!isAdmin && <small style={{ color: 'var(--text-muted)' }}>Cada barbero carga solo sus propios adelantos.</small>}
                     </div>
+                  ) : expenseCategory === 'retiro' ? (
+                    <div className="form-group">
+                      <label className="form-label">¿Quién retira?</label>
+                      <select value={withdrawerId} onChange={(event) => setExpenseChargedTo(event.target.value)} className="form-select" required>
+                        {partners.map(partner => <option key={partner.id} value={partner.id}>👤 {partner.name}</option>)}
+                      </select>
+                      <small style={{ color: 'var(--text-muted)' }}>Se descuenta de la parte de socio. Para los barberos usá “Adelanto de sueldo”.</small>
+                    </div>
                   ) : (
                     <div className="form-group">
                       <label className="form-label">¿A quién corresponde?</label>
@@ -601,7 +705,7 @@ export default function DailyCashRegister() {
                     <label className="form-label">Detalle / Concepto</label>
                     <input
                       type="text"
-                      placeholder={expenseCategory === 'adelanto' ? 'ej. Adelanto para transporte' : 'ej. 2 bidones de agua'}
+                      placeholder={expenseCategory === 'adelanto' ? 'ej. Adelanto para transporte' : expenseCategory === 'retiro' ? 'Retiro de efectivo' : 'ej. 2 bidones de agua'}
                       value={expenseDesc}
                       onChange={(event) => setExpenseDesc(event.target.value)}
                       className="form-input"
@@ -660,7 +764,9 @@ export default function DailyCashRegister() {
                           : row.description;
                         const detail = kind === 'advance'
                           ? row.note
-                          : `${EXPENSE_CATEGORIES[row.category] || row.category} · ${row.charged_to_barber_id ? `Solo ${store.barberName(row.charged_to_barber_id)}` : 'Sociedad'}`;
+                          : row.category === 'retiro'
+                            ? `🏧 Retiro de efectivo · ${store.barberName(row.charged_to_barber_id)}`
+                            : `${EXPENSE_CATEGORIES[row.category] || row.category} · ${row.charged_to_barber_id ? `Solo ${store.barberName(row.charged_to_barber_id)}` : 'Sociedad'}`;
                         return (
                           <tr key={row.id}>
                             <td>
@@ -738,7 +844,11 @@ function EditModal({ editing, isAdmin, barbers, partners, services, onClose }) {
   const [isSaving, setIsSaving] = useState(false);
   const set = (field) => (event) => setValues(current => ({ ...current, [field]: event.target.value }));
 
-  const titles = { sale: `Corregir venta (${row.client_name})`, expense: 'Corregir gasto', advance: 'Corregir adelanto' };
+  const titles = {
+    sale: `Corregir venta (${row.client_name})`,
+    expense: row.category === 'retiro' ? 'Corregir retiro de efectivo' : 'Corregir gasto',
+    advance: 'Corregir adelanto'
+  };
 
   const handleSubmit = async (event) => {
     event.preventDefault();
@@ -847,9 +957,9 @@ function EditModal({ editing, isAdmin, barbers, partners, services, onClose }) {
                 <input type="text" value={values.description} onChange={set('description')} className="form-input" required />
               </div>
               <div className="form-group">
-                <label className="form-label">¿A quién corresponde?</label>
+                <label className="form-label">{row.category === 'retiro' ? '¿Quién retira?' : '¿A quién corresponde?'}</label>
                 <select value={values.charged_to_barber_id} onChange={set('charged_to_barber_id')} className="form-select">
-                  <option value="">🤝 Sociedad</option>
+                  {row.category !== 'retiro' && <option value="">🤝 Sociedad</option>}
                   {partners.map(partner => <option key={partner.id} value={partner.id}>👤 Solo {partner.name}</option>)}
                 </select>
               </div>

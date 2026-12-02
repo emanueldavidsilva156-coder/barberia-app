@@ -240,7 +240,7 @@ export default function MonthlySummary() {
                   <div style={{ marginTop: '12px', padding: '10px', borderRadius: '6px', background: 'rgba(167, 139, 250, 0.08)', border: '1px solid rgba(167, 139, 250, 0.35)' }}>
                     <div style={{ fontSize: '0.82rem', color: '#c4b5fd', marginBottom: '4px' }}>Como socio</div>
                     <Row label="Mitad de la ganancia de la sociedad" value={money(partner.share)} />
-                    <Row label="− Gastos personales" value={`-${money(partner.personal_expenses)}`} color="#fb7185" />
+                    <Row label="− Gastos personales y retiros" value={`-${money(partner.personal_expenses)}`} color="#fb7185" />
                     <Row label="Subtotal socio" value={money(partner.partner_net)} color="#c4b5fd" />
                     {Number(month.paid) > 0 && <Row label="− Ya pagado" value={`-${money(month.paid)}`} color="#fb7185" />}
                     <Row
@@ -564,6 +564,7 @@ function MoneyCard({ title, icon: Icon, color, data, expected }) {
     <div className="glass-panel" style={{ padding: '20px', borderTop: `4px solid ${color}` }}>
       <h4 style={{ color, display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '10px' }}><Icon size={18} /> {title}</h4>
       <Row label="+ Cobrado en el mes" value={money(data.sales_in)} color="#34d399" />
+      {Number(data.deposits_in) > 0 && <Row label="+ Cambio ingresado" value={money(data.deposits_in)} color="#34d399" />}
       <Row label="− Gastos" value={`-${money(data.expenses_out)}`} color="#fb7185" />
       <Row label="− Adelantos" value={`-${money(data.advances_out)}`} color="#fb7185" />
       <Row label="− Pagos de sueldo" value={`-${money(data.payments_out)}`} color="#fb7185" />

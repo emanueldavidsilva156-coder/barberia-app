@@ -17,7 +17,7 @@ const loginEmailTemplate = env.VITE_LOGIN_EMAIL_TEMPLATE || 'barber.radikal+{usu
 
 const supabase = supabaseUrl && supabaseAnonKey ? createClient(supabaseUrl, supabaseAnonKey) : null;
 
-const MOVEMENT_TABLES = ['sales', 'expenses', 'salary_advances', 'barber_payments'];
+const MOVEMENT_TABLES = ['sales', 'expenses', 'salary_advances', 'barber_payments', 'cash_deposits'];
 const PAGE_SIZE = 1000;
 
 const createEmptyState = () => ({
@@ -87,7 +87,10 @@ const fetchAll = async (buildQuery) => {
   }
 };
 
-const emptyMonth = () => ({ sales: [], expenses: [], salary_advances: [], barber_payments: [] });
+const emptyMonth = () => ({ sales: [], expenses: [], salary_advances: [], barber_payments: [], cash_deposits: [] });
+
+// cash_deposits existe desde la migración 004: si todavía no se ejecutó, la caja sigue andando.
+const isMissingTable = (error) => ['PGRST205', '42P01'].includes(error?.cause?.code);
 
 const upsertInList = (list, row) => {
   const index = list.findIndex(item => item.id === row.id);
@@ -146,7 +149,11 @@ const fetchMonth = async (month) => {
     .select('*')
     .gte('movement_date', from)
     .lte('movement_date', to)
-    .order('created_at', { ascending: false }))));
+    .order('created_at', { ascending: false }))
+    .catch(error => {
+      if (table === 'cash_deposits' && isMissingTable(error)) return [];
+      throw error;
+    })));
   const bucket = emptyMonth();
   MOVEMENT_TABLES.forEach((table, index) => { bucket[table] = results[index]; });
   state.months.set(month, bucket);
@@ -189,7 +196,7 @@ const startRealtime = () => {
   if (channel) return;
   hasSubscribedOnce = false;
   channel = client.channel('barberia-cambios');
-  ['sales', 'expenses', 'salary_advances', 'barber_payments', 'customers', 'barbers', 'services',
+  ['sales', 'expenses', 'salary_advances', 'barber_payments', 'cash_deposits', 'customers', 'barbers', 'services',
     'fixed_expenses', 'reconciliations', 'month_closings'].forEach(table => {
     channel.on('postgres_changes', { event: '*', schema: 'public', table }, handleRealtime);
   });
@@ -333,7 +340,8 @@ export const store = {
       sales: onDay(bucket.sales),
       expenses: onDay(bucket.expenses),
       advances: onDay(bucket.salary_advances),
-      payments: onDay(bucket.barber_payments)
+      payments: onDay(bucket.barber_payments),
+      deposits: onDay(bucket.cash_deposits)
     };
   },
 
@@ -388,6 +396,10 @@ export const store = {
   addAdvance: (advance) => insertRow('salary_advances', advance),
   updateAdvance: (id, values, reason) => updateRow('salary_advances', id, { ...values, edit_reason: reason }),
   voidAdvance: (id, reason) => updateRow('salary_advances', id, { voided: true, void_reason: reason }),
+
+  // --- Ingresos de efectivo, por ejemplo cambio para el vuelto (admin) ---
+  addDeposit: (deposit) => insertRow('cash_deposits', deposit),
+  voidDeposit: (id, reason) => updateRow('cash_deposits', id, { voided: true, void_reason: reason }),
 
   // --- Pagos de sueldo (admin) ---
   addPayment: (payment) => insertRow('barber_payments', payment),
@@ -469,7 +481,7 @@ export const store = {
   exportBackup: async () => {
     const client = requireClient();
     const tables = ['barbers', 'profiles', 'services', 'customers', 'sales', 'expenses', 'salary_advances',
-      'barber_payments', 'fixed_expenses', 'reconciliations', 'month_closings', 'audit_log'];
+      'barber_payments', 'cash_deposits', 'fixed_expenses', 'reconciliations', 'month_closings', 'audit_log'];
     const orderColumns = { month_closings: 'month', profiles: 'user_id' };
     const data = {};
     for (const table of tables) {

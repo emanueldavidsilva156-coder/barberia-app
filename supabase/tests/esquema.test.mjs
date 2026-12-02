@@ -55,7 +55,7 @@ await db.exec(`
   GRANT ALL ON public.barberflow_app_data, public.barberflow_customers TO anon, authenticated;
 `);
 
-for (const file of ['000_respaldo_previo.sql', '001_esquema.sql', '002_importar_catalogo.sql', '003_usuarios.sql']) {
+for (const file of ['000_respaldo_previo.sql', '001_esquema.sql', '002_importar_catalogo.sql', '003_usuarios.sql', '004_ingresos_y_retiros.sql']) {
   await db.exec(sql(`migrations/${file}`));
   console.log('OK', file);
 }
@@ -63,6 +63,7 @@ for (const file of ['000_respaldo_previo.sql', '001_esquema.sql', '002_importar_
 await db.exec(sql('migrations/000_respaldo_previo.sql'));
 await db.exec(sql('migrations/002_importar_catalogo.sql'));
 await db.exec(sql('migrations/003_usuarios.sql'));
+await db.exec(sql('migrations/004_ingresos_y_retiros.sql'));
 
 const asSuper = async () => { await db.exec(`RESET ROLE; SELECT set_config('request.jwt.claim.sub', '', false);`); };
 const as = async (who) => {
@@ -345,6 +346,44 @@ await test('whoami', async () => {
   assert.equal(w.can_see_society, true);
   await as('lionel');
   assert.equal((await one('SELECT public.bf_whoami() AS w')).w.can_see_society, false);
+});
+
+await test('retiro de efectivo de un socio: sale de caja y se descuenta de su parte', async () => {
+  await as('ema');
+  const before = (await one('SELECT public.bf_month_report($1) AS r', [today])).r;
+  await fails(`INSERT INTO public.expenses (category, description, amount, payment_method) VALUES ('retiro', 'Retiro', 1, 'efectivo')`, [], /retiro_socio/);
+  await fails(`INSERT INTO public.expenses (category, description, amount, payment_method, charged_to_barber_id) VALUES ('retiro', 'Retiro', 1, 'efectivo', $1)`, [barber.Lionel], /socio/);
+  await db.query(`INSERT INTO public.expenses (category, description, amount, payment_method, charged_to_barber_id) VALUES ('retiro', 'Retiro de efectivo', 7000, 'efectivo', $1)`, [barber.Ema]);
+  const after = (await one('SELECT public.bf_month_report($1) AS r', [today])).r;
+  const ema = (r) => r.society.partners.find(p => p.name === 'Ema');
+  assert.equal(Number(after.money.caja.net), Number(before.money.caja.net) - 7000);
+  assert.equal(Number(after.society.society_expenses), Number(before.society.society_expenses), 'no es gasto de la sociedad');
+  assert.equal(Number(ema(after).personal_expenses), Number(ema(before).personal_expenses) + 7000);
+  assert.equal(Number(ema(after).total), Number(ema(before).total) - 7000);
+});
+
+await test('ingreso de efectivo: lo carga la administración, lo ve el equipo y suma a la caja', async () => {
+  await as('lionel');
+  await fails(`INSERT INTO public.cash_deposits (amount, note) VALUES (5000, 'cambio')`);
+  await as('ema');
+  const before = (await one('SELECT public.bf_month_report($1) AS r', [today])).r;
+  const deposit = await one(`INSERT INTO public.cash_deposits (amount, note) VALUES (20000, 'Cambio para vuelto') RETURNING *`);
+  assert.equal(deposit.created_by, ids.ema);
+  const after = (await one('SELECT public.bf_month_report($1) AS r', [today])).r;
+  assert.equal(Number(after.money.caja.deposits_in), Number(before.money.caja.deposits_in) + 20000);
+  assert.equal(Number(after.money.caja.net), Number(before.money.caja.net) + 20000);
+  assert.equal(Number(after.money.banco.net), Number(before.money.banco.net));
+  assert.equal(Number(after.totals.total), Number(before.totals.total), 'no es una venta');
+  await as('lionel');
+  assert.equal((await rows('SELECT * FROM public.cash_deposits')).length, 1);
+  await db.query(`UPDATE public.cash_deposits SET voided = true, void_reason = 'x'`);
+  assert.equal((await one(`SELECT voided FROM public.cash_deposits`)).voided, false, 'Lionel no puede anular');
+  await as('ema');
+  await fails(`UPDATE public.cash_deposits SET voided = true WHERE id = $1`, [deposit.id], /motivo/);
+  await db.query(`UPDATE public.cash_deposits SET voided = true, void_reason = 'Cargado dos veces' WHERE id = $1`, [deposit.id]);
+  await fails(`DELETE FROM public.cash_deposits`, [], /permission denied/);
+  const log = await rows(`SELECT action FROM public.audit_log WHERE table_name = 'cash_deposits' ORDER BY id`);
+  assert.deepEqual(log.map(x => x.action), ['INSERT', 'VOID']);
 });
 
 console.log(process.exitCode ? '\nHAY FALLAS' : '\nTodo OK');

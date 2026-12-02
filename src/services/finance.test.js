@@ -26,6 +26,26 @@ test('daySummary suma efectivo y transferencias e ignora lo anulado', () => {
   assert.equal(summary.count, 2);
 });
 
+test('daySummary separa retiros de socios y suma el cambio ingresado a la caja', () => {
+  const summary = daySummary({
+    sales: [{ barber_id: 'a', amount: '10000', tip: '0', payment_method: 'efectivo', voided: false }],
+    expenses: [
+      { category: 'agua', amount: '1000', payment_method: 'efectivo', voided: false },
+      { category: 'retiro', amount: '5000', payment_method: 'efectivo', voided: false }
+    ],
+    deposits: [
+      { amount: '20000', voided: false },
+      { amount: '99999', voided: true }
+    ]
+  });
+  assert.equal(summary.depositsTotal, 20000);
+  assert.equal(summary.expensesTotal, 1000);
+  assert.equal(summary.withdrawalsTotal, 5000);
+  assert.equal(summary.outTotal, 6000);
+  assert.equal(summary.total, 10000, 'el cambio no es una venta');
+  assert.equal(summary.cashNet, 10000 + 20000 - 1000 - 5000);
+});
+
 test('byBarber muestra los totales de cada barbero', () => {
   const rows = byBarber(
     [
