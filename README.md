@@ -130,6 +130,7 @@ Corre todas las noches a las 3 AM. Cada día queda como una versión en el histo
 
 - **Cambio para el vuelto:** en **Caja diaria > Ventas**, la administración carga el efectivo que deja en la caja en **Ingreso de efectivo (cambio)**. Lo ve todo el equipo, suma al efectivo de la caja y no cuenta como venta.
 - **Retiro de efectivo de un socio** (por ejemplo Ema): en **Egresos**, tipo **Retiro de efectivo (socio)**. Sale de la caja y se descuenta de la parte de ese socio, no de la sociedad. Los barberos retiran como **Adelanto de sueldo**.
+- **Después de publicar una actualización:** cuando GitHub Pages terminó, en **Configuración > Actualizar la app** tocá **Cerrar todas las sesiones**. Cada celular cierra la sesión, recarga la versión nueva y pide usuario y contraseña (la sesión de quien lo toca no se cierra).
 - **Gastos fijos del mes** (alquiler, luz, internet…): en **Resumen > Sociedad**. El botón **Copiar del mes anterior** los repite con los mismos montos; después ajustá los que cambien.
 - **Pagar a Lionel el sábado:** en **Resumen**, en la tarjeta de Lionel, la semana muestra el saldo → **Registrar pago** (efectivo o banco). Queda "✅ Pagado".
 - **Pagar a Diego a fin de mes:** en su tarjeta, **Registrar pago** sobre el saldo total (barbero + socio).

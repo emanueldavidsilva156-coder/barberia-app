@@ -17,6 +17,17 @@ const loginEmailTemplate = env.VITE_LOGIN_EMAIL_TEMPLATE || 'barber.radikal+{usu
 
 const supabase = supabaseUrl && supabaseAnonKey ? createClient(supabaseUrl, supabaseAnonKey) : null;
 
+// Cuándo inició sesión este celular (hora del servidor) y aviso para la pantalla de ingreso.
+const SIGNED_IN_AT_KEY = 'bf_signed_in_at';
+const FORCED_LOGOUT_KEY = 'bf_forced_logout';
+
+const readStorage = (storage, key) => {
+  try { return storage.getItem(key); } catch { return null; }
+};
+const writeStorage = (storage, key, value) => {
+  try { storage.setItem(key, value); } catch { /* sin almacenamiento: se ignora */ }
+};
+
 const MOVEMENT_TABLES = ['sales', 'expenses', 'salary_advances', 'barber_payments', 'cash_deposits'];
 const PAGE_SIZE = 1000;
 
@@ -28,6 +39,7 @@ const createEmptyState = () => ({
   customers: [],
   months: new Map(),
   closedMonths: new Set(),
+  control: null,
   connection: 'offline',
   error: ''
 });
@@ -37,6 +49,7 @@ let version = 0;
 let channel = null;
 let hasSubscribedOnce = false;
 let customersTimer = null;
+let isLoggingOut = false;
 const listeners = new Set();
 const changeListeners = new Set();
 
@@ -140,6 +153,38 @@ const scheduleCustomersReload = () => {
   }, 400);
 };
 
+const loadControl = async () => {
+  const { data, error } = await requireClient().from('app_control').select('sessions_reset_at, sessions_reset_by').maybeSingle();
+  if (error) {
+    // app_control existe desde la migración 005: si todavía no se ejecutó, no se cierra nada.
+    if (['PGRST205', '42P01'].includes(error.code)) return;
+    fail(error);
+  }
+  state.control = data;
+};
+
+// La administración cerró las sesiones después de que este celular inició sesión.
+const isSessionOutdated = () => {
+  const resetAt = state.control?.sessions_reset_at;
+  if (!resetAt || state.control.sessions_reset_by === state.profile?.user_id) return false;
+  const signedInAt = typeof localStorage === 'undefined' ? null : readStorage(localStorage, SIGNED_IN_AT_KEY);
+  return !signedInAt || new Date(signedInAt) < new Date(resetAt);
+};
+
+// Cierra la sesión y recarga la página sin caché, para bajar la versión nueva de la app.
+const logOutForUpdate = async () => {
+  if (isLoggingOut) return;
+  isLoggingOut = true;
+  try {
+    await stopRealtime();
+    await supabase.auth.signOut({ scope: 'local' });
+  } catch {
+    // Aunque falle, la recarga lleva a la pantalla de ingreso.
+  }
+  writeStorage(sessionStorage, FORCED_LOGOUT_KEY, '1');
+  window.location.replace(`${window.location.pathname}?v=${Date.now()}`);
+};
+
 const fetchMonth = async (month) => {
   const client = requireClient();
   const from = monthStart(month);
@@ -160,7 +205,8 @@ const fetchMonth = async (month) => {
 };
 
 const reloadEverything = async () => {
-  await Promise.all([loadCatalogs(), loadCustomers(), ...[...state.months.keys()].map(fetchMonth)]);
+  await Promise.all([loadCatalogs(), loadCustomers(), loadControl(), ...[...state.months.keys()].map(fetchMonth)]);
+  if (isSessionOutdated()) return logOutForUpdate();
   notifyDataChange('all');
 };
 
@@ -173,6 +219,12 @@ const handleRealtime = (payload) => {
   const { table, eventType } = payload;
   const row = eventType === 'DELETE' ? null : payload.new;
   const oldId = payload.old?.id;
+
+  if (table === 'app_control') {
+    state.control = row;
+    if (isSessionOutdated()) void logOutForUpdate();
+    return;
+  }
 
   if (MOVEMENT_TABLES.includes(table)) {
     applyMovement(table, row, oldId);
@@ -197,7 +249,7 @@ const startRealtime = () => {
   hasSubscribedOnce = false;
   channel = client.channel('barberia-cambios');
   ['sales', 'expenses', 'salary_advances', 'barber_payments', 'cash_deposits', 'customers', 'barbers', 'services',
-    'fixed_expenses', 'reconciliations', 'month_closings'].forEach(table => {
+    'fixed_expenses', 'reconciliations', 'month_closings', 'app_control'].forEach(table => {
     channel.on('postgres_changes', { event: '*', schema: 'public', table }, handleRealtime);
   });
   channel.subscribe((status) => {
@@ -262,11 +314,12 @@ export const authService = {
   },
 
   signIn: async (username, password) => {
-    const { error } = await requireClient().auth.signInWithPassword({
+    const { data, error } = await requireClient().auth.signInWithPassword({
       email: usernameToEmail(username),
       password
     });
     if (error) fail(error);
+    writeStorage(localStorage, SIGNED_IN_AT_KEY, data.user?.last_sign_in_at || new Date().toISOString());
   },
 
   signOut: async () => {
@@ -294,7 +347,11 @@ export const store = {
   start: async () => {
     state = createEmptyState();
     state.profile = await rpc('bf_whoami');
-    await Promise.all([loadCatalogs(), loadCustomers(), fetchMonth(currentMonth())]);
+    await Promise.all([loadCatalogs(), loadCustomers(), loadControl(), fetchMonth(currentMonth())]);
+    if (isSessionOutdated()) {
+      await logOutForUpdate();
+      return new Promise(() => {}); // la página se está recargando
+    }
     startRealtime();
     if (typeof document !== 'undefined') document.addEventListener('visibilitychange', handleVisibility);
     notify();
@@ -314,6 +371,7 @@ export const store = {
   get isAdmin() { return state.profile?.role === 'admin'; },
   get canSeeSociety() { return Boolean(state.profile?.can_see_society); },
   get connection() { return state.connection; },
+  get sessionsResetAt() { return state.control?.sessions_reset_at || null; },
   get error() { return state.error; },
   clearError: () => setError(null),
   reportError: (error) => setError(error),
@@ -404,6 +462,20 @@ export const store = {
   // --- Pagos de sueldo (admin) ---
   addPayment: (payment) => insertRow('barber_payments', payment),
   voidPayment: (id, reason) => updateRow('barber_payments', id, { voided: true, void_reason: reason }),
+
+  // --- Cerrar las sesiones de todos después de una actualización (admin) ---
+  forceLogoutAll: async () => {
+    const resetAt = await rpc('bf_force_logout');
+    state.control = { sessions_reset_at: resetAt, sessions_reset_by: state.profile.user_id };
+    notify();
+    return resetAt;
+  },
+  // true una sola vez después de que la app cerró la sesión por una actualización.
+  consumeForcedLogoutNotice: () => {
+    if (typeof sessionStorage === 'undefined' || readStorage(sessionStorage, FORCED_LOGOUT_KEY) !== '1') return false;
+    try { sessionStorage.removeItem(FORCED_LOGOUT_KEY); } catch { /* se ignora */ }
+    return true;
+  },
 
   // --- Resumen del mes ---
   monthReport: (month) => rpc('bf_month_report', { p_month: monthStart(month) }),

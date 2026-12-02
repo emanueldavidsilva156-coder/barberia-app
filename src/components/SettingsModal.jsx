@@ -3,7 +3,7 @@ import { store } from '../services/store.js';
 import { useStoreVersion } from '../services/useStore.js';
 import { formatDate, formatDateTime, todayISO } from '../services/dates.js';
 import { money } from '../services/finance.js';
-import { Settings, Download, Plus, Edit3, Save, ClipboardList, ShieldCheck, AlertTriangle } from 'lucide-react';
+import { Settings, Download, Plus, Edit3, Save, ClipboardList, ShieldCheck, AlertTriangle, LogOut } from 'lucide-react';
 
 const TABLE_LABELS = {
   sales: 'Venta',
@@ -16,7 +16,9 @@ const TABLE_LABELS = {
   services: 'Catálogo',
   reconciliations: 'Conciliación',
   month_closings: 'Cierre de mes',
-  profiles: 'Usuario'
+  profiles: 'Usuario',
+  cash_deposits: 'Ingreso de efectivo',
+  app_control: 'Sesiones del equipo'
 };
 
 const ACTION_LABELS = { INSERT: 'cargó', UPDATE: 'corrigió', VOID: 'anuló', DELETE: 'quitó' };
@@ -79,7 +81,8 @@ export default function SettingsModal({ onClose }) {
     ['cambios', '🕓 Cambios recientes'],
     ['barberos', '👥 Barberos'],
     ['servicios', '✂️ Precios y catálogo'],
-    ['backup', '🔐 Copia de seguridad']
+    ['backup', '🔐 Copia de seguridad'],
+    ['sesiones', '📲 Actualizar la app']
   ];
 
   return (
@@ -120,6 +123,7 @@ export default function SettingsModal({ onClose }) {
           {activeTab === 'barberos' && <BarbersTab setStatus={setStatus} />}
           {activeTab === 'servicios' && <ServicesTab setStatus={setStatus} />}
           {activeTab === 'backup' && <BackupTab setStatus={setStatus} />}
+          {activeTab === 'sesiones' && <SessionsTab setStatus={setStatus} />}
         </div>
 
         <div style={{ padding: '14px 24px', borderTop: '1px solid var(--border-color)', background: 'rgba(15, 23, 42, 0.8)', display: 'flex', justifyContent: 'flex-end' }}>
@@ -361,6 +365,44 @@ function ServicesTab({ setStatus }) {
           <button type="submit" className="btn btn-primary"><Plus size={16} /> Agregar</button>
         </div>
       </form>
+    </div>
+  );
+}
+
+function SessionsTab({ setStatus }) {
+  const [isSending, setIsSending] = useState(false);
+  const lastReset = store.sessionsResetAt;
+
+  const handleForceLogout = async () => {
+    if (!window.confirm('¿Cerrar la sesión de todo el equipo? Cada uno va a tener que volver a ingresar con su usuario y contraseña.')) return;
+    setIsSending(true);
+    try {
+      await store.forceLogoutAll();
+      setStatus('Listo: los celulares con la app abierta se cierran ahora; los demás, la próxima vez que la abran.');
+    } catch (error) {
+      setStatus(`No se pudieron cerrar las sesiones: ${error.message}`);
+    } finally {
+      setIsSending(false);
+    }
+  };
+
+  return (
+    <div>
+      <h4 style={{ marginBottom: '14px', color: '#38bdf8', display: 'flex', alignItems: 'center', gap: '8px' }}>
+        <LogOut size={20} /> Cerrar las sesiones de todos
+      </h4>
+      <ul style={{ fontSize: '0.88rem', color: 'var(--text-muted)', marginBottom: '20px', paddingLeft: '18px', display: 'grid', gap: '6px' }}>
+        <li>Usalo después de publicar una actualización, cuando GitHub Pages ya terminó.</li>
+        <li>Cada celular cierra la sesión, recarga la página con la versión nueva y pide usuario y contraseña.</li>
+        <li>Los celulares con la app abierta se cierran al instante; los que estaban cerrados, cuando la vuelvan a abrir.</li>
+        <li>Tu sesión no se cierra. No se borra ningún dato.</li>
+      </ul>
+      <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginBottom: '14px' }}>
+        Último cierre de sesiones: <strong style={{ color: 'var(--text-main)' }}>{lastReset ? formatDateTime(lastReset) : 'nunca'}</strong>
+      </p>
+      <button onClick={handleForceLogout} disabled={isSending} className="btn btn-primary" style={{ width: '100%', maxWidth: '360px' }}>
+        <LogOut size={16} /> {isSending ? 'Cerrando sesiones…' : 'Cerrar todas las sesiones'}
+      </button>
     </div>
   );
 }

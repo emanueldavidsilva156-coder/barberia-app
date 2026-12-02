@@ -55,7 +55,7 @@ await db.exec(`
   GRANT ALL ON public.barberflow_app_data, public.barberflow_customers TO anon, authenticated;
 `);
 
-for (const file of ['000_respaldo_previo.sql', '001_esquema.sql', '002_importar_catalogo.sql', '003_usuarios.sql', '004_ingresos_y_retiros.sql']) {
+for (const file of ['000_respaldo_previo.sql', '001_esquema.sql', '002_importar_catalogo.sql', '003_usuarios.sql', '004_ingresos_y_retiros.sql', '005_cerrar_sesiones.sql']) {
   await db.exec(sql(`migrations/${file}`));
   console.log('OK', file);
 }
@@ -64,6 +64,7 @@ await db.exec(sql('migrations/000_respaldo_previo.sql'));
 await db.exec(sql('migrations/002_importar_catalogo.sql'));
 await db.exec(sql('migrations/003_usuarios.sql'));
 await db.exec(sql('migrations/004_ingresos_y_retiros.sql'));
+await db.exec(sql('migrations/005_cerrar_sesiones.sql'));
 
 const asSuper = async () => { await db.exec(`RESET ROLE; SELECT set_config('request.jwt.claim.sub', '', false);`); };
 const as = async (who) => {
@@ -384,6 +385,24 @@ await test('ingreso de efectivo: lo carga la administración, lo ve el equipo y 
   await fails(`DELETE FROM public.cash_deposits`, [], /permission denied/);
   const log = await rows(`SELECT action FROM public.audit_log WHERE table_name = 'cash_deposits' ORDER BY id`);
   assert.deepEqual(log.map(x => x.action), ['INSERT', 'VOID']);
+});
+
+await test('cerrar sesiones: solo la administración, todos ven la hora y queda en el historial', async () => {
+  await as('lionel');
+  assert.equal((await one('SELECT sessions_reset_at FROM public.app_control')).sessions_reset_at, null);
+  await fails('SELECT public.bf_force_logout()', [], /Solo la administración/);
+  await fails('UPDATE public.app_control SET sessions_reset_at = now()', [], /permission denied/);
+  await as('ema');
+  await db.query('SELECT public.bf_force_logout()');
+  await as('lionel');
+  const control = await one('SELECT sessions_reset_at, sessions_reset_by FROM public.app_control');
+  assert.ok(control.sessions_reset_at, 'Lionel ve la hora del cierre');
+  assert.equal(control.sessions_reset_by, ids.ema);
+  await as('ema');
+  const log = await rows(`SELECT changed_by_name FROM public.audit_log WHERE table_name = 'app_control'`);
+  assert.deepEqual(log.map(x => x.changed_by_name), ['Ema']);
+  await db.exec('RESET ROLE; SET ROLE anon;');
+  await fails('SELECT * FROM public.app_control', [], /permission denied/);
 });
 
 console.log(process.exitCode ? '\nHAY FALLAS' : '\nTodo OK');

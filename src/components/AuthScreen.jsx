@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { LockKeyhole, User, Scissors, LogIn } from 'lucide-react';
 
-export default function AuthScreen({ onLogin, isConfigured, error: initialError = '' }) {
+export default function AuthScreen({ onLogin, isConfigured, error: initialError = '', notice = '' }) {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState(initialError);
@@ -34,6 +34,11 @@ export default function AuthScreen({ onLogin, isConfigured, error: initialError 
         </div>
 
         <form onSubmit={handleSubmit}>
+          {notice && (
+            <p role="status" style={{ color: '#fbbf24', fontSize: '0.9rem', marginBottom: '14px', textAlign: 'center' }}>
+              {notice}
+            </p>
+          )}
           {!isConfigured && (
             <p style={{ color: '#fbbf24', fontSize: '0.85rem', marginBottom: '14px' }}>
               Falta configurar Supabase para habilitar el inicio de sesión.

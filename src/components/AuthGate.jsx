@@ -7,6 +7,9 @@ export default function AuthGate() {
   const [status, setStatus] = useState('checking');
   const [error, setError] = useState('');
   const [profile, setProfile] = useState(null);
+  const [notice] = useState(() => (store.consumeForcedLogoutNotice()
+    ? 'La administración actualizó la app. Volvé a ingresar con tu usuario y contraseña.'
+    : ''));
 
   const startApp = useCallback(async () => {
     setStatus('loading');
@@ -63,7 +66,7 @@ export default function AuthGate() {
     );
   }
   if (status === 'login') {
-    return <AuthScreen onLogin={handleLogin} error={error} isConfigured={authService.isConfigured()} />;
+    return <AuthScreen onLogin={handleLogin} error={error} notice={notice} isConfigured={authService.isConfigured()} />;
   }
   if (status === 'error') {
     return (
